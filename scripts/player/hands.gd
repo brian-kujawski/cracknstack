@@ -1487,6 +1487,13 @@ func _update_hint() -> void:
 			text = _radio_hint()
 		Aim.DOOR:
 			text = "%s: End Day" % _key(Controls.INTERACT)
+		Aim.SORTER:
+			if sorter != null:
+				text = sorter.body_prompt(hand_count() if held_card_id >= 0 else 0, _key(Controls.USE_HAND))
+		Aim.SORTER_POCKET:
+			if sorter != null and _aim_box is SortingTray:
+				text = sorter.pocket_prompt(_aim_box, _key(Controls.USE_HAND), hand_size() if _hands_empty() else 0,
+					(held_box as SortingTray).room() if held_box is SortingTray else -1)
 	if _laptop_at_hand() != null:
 		text = "%s: Use Laptop" % _key(Controls.INTERACT)
 	if lifted() != null:
@@ -2037,9 +2044,10 @@ func feed_sorter() -> int:
 	return ids.size()
 
 
-## Clicking one of the sorter's pockets (`tray`): with empty hands, its
-## stack comes into your hand, top card first; with the Sorting Tray in
-## hand, the Surplus stack tips onto it. Returns how many cards moved.
+## Clicking one of the sorter's pockets (`tray`): with empty hands, a hand
+## of cards (hand_size()) comes off its stack into your hand, top card
+## first, and the rest wait; with the Sorting Tray in hand, the To Sell
+## stack tips onto it. Returns how many cards moved.
 func use_sorter_pocket(tray: SortingTray) -> int:
 	if sorter == null or tray == null or tray.cards.is_empty() or _gliding():
 		return 0
@@ -2057,7 +2065,7 @@ func use_sorter_pocket(tray: SortingTray) -> int:
 		return tipped.size()
 	if not _hands_empty():
 		return 0
-	var ids := sorter.take_needed() if tray == sorter.needed_tray else sorter.take_surplus()
+	var ids := sorter.take_needed(hand_size()) if tray == sorter.needed_tray else sorter.take_surplus(hand_size())
 	behind.assign(ids.slice(1))
 	for id in ids:
 		seen_cards[id] = true

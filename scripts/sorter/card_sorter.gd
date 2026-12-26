@@ -7,22 +7,27 @@ extends StaticBody3D
 ## it, the surplus chute's shipping box at its side, and room in front for
 ## an open binder.
 ##
-## Click it with cards in hand and the whole hand goes into the hopper.
-## It reads them one at a time (cards_per_second()) into two pockets,
-## trays just like the Sorting Tray: Needed (a card the collection still
-## needs, and not already in the pocket) and Surplus (everything else).
-## With empty hands, click a pocket to take its stack into hand; with the
-## Sorting Tray in hand, click the Surplus pocket to tip its stack onto
-## the tray. Nothing is ever filed for you.
+## Its one rule: the first copy you don't have goes to TO FILE, everything
+## else goes to TO SELL. Click it with cards in hand and the whole hand goes
+## into the hopper. It reads them one at a time (cards_per_second()) into
+## two pockets, trays just like the Sorting Tray, named for what you do
+## with them next: To File (`needed_tray`: a card the collection still
+## needs, and not already in the pocket) and To Sell (`surplus_tray`:
+## everything else). With empty hands, click a pocket to take a hand of
+## cards off its stack; with the Sorting Tray in hand, click To Sell to tip
+## its stack onto the tray. Nothing is ever filed for you.
+##
+## Aiming at it, the prompt plate says what each part is and what a click
+## does (body_prompt, pocket_prompt).
 ##
 ## It stops, its readout blinking amber, when the next card has nowhere to
-## go: NEEDED FULL or SURPLUS FULL (POCKET cards each). With the Surplus
-## Chute ("surplus_chute"), surplus is sold through Sales.sell into the
+## go: STOP_FILE_FULL or STOP_SELL_FULL (POCKET cards each). With the Sell
+## Chute ("surplus_chute"), duplicates are sold through Sales.sell into the
 ## shipping box set at the chute (dock_pose()) while that box has room,
 ## and only then into the pocket. With the Mk II ("sorter_mk2") it runs
-## twice as fast, keeps Needed in collector-number order, and holds one
-## set at a time: a card of another set than the one in Needed stops it
-## (NEW SET) until the Needed stack is taken out.
+## twice as fast, keeps To File in collector-number order, and holds one
+## set at a time: a card of another set than the one in To File stops it
+## (STOP_NEXT_SET) until the To File stack is taken out.
 ##
 ## Its origin is the middle of the table top; the machine's front faces
 ## local +z, toward the door.
@@ -44,17 +49,27 @@ const HOPPER_WALL := 0.006
 ## short upright trays just in front of the body.
 const NEEDED_AT := Vector2(0.15, -0.05)
 const SURPLUS_AT := Vector2(-0.05, -0.05)
-## How high the pockets' names are printed on the front, above the cards.
-const POCKET_LABEL_Y := 0.115
+## How high the pockets' names are printed on the front, above the cards,
+## and how tall their letters are: read from the table's edge.
+const POCKET_LABEL_Y := 0.117
+const POCKET_LABEL_HEIGHT := 0.024
+## What's printed over each pocket, and what the readout says at a stop:
+## what's full, then what to do about it.
+const FILE_NAME := "TO FILE"
+const SELL_NAME := "TO SELL"
+const STOP_FILE_FULL := "TO FILE FULL\nTAKE STACK"
+const STOP_SELL_FULL := "TO SELL FULL\nEMPTY IT"
+const STOP_NEXT_SET := "NEXT SET: %s\nTAKE TO FILE"
 ## Where the chute's shipping box stands (x, z), and how near a box must
 ## be put down to snap into place there.
 const DOCK_AT := Vector2(-0.43, -0.25)
 const DOCK_SNAP := 0.3
 ## Cards a pocket holds before the machine stops.
 const POCKET := 100
-## How fast it reads cards, and the Mk II's speed-up (a first guess, to tune
-## in playtests).
-const CARDS_PER_SECOND := 2.5
+## How fast it reads cards, and the Mk II's speed-up (to tune in playtests).
+## Close to dropping cards on the Sorting Tray by hand (ten a second), so
+## the machine never looks slower than the hands it replaces.
+const CARDS_PER_SECOND := 8.0
 const MK2_SPEEDUP := 2.0
 ## A card in the hopper adds this much to the stack there.
 const CARD_STACK := 0.0004
@@ -157,10 +172,75 @@ func cards_per_second() -> float:
 	return CARDS_PER_SECOND * (MK2_SPEEDUP if is_mk2() else 1.0)
 
 
-## What it says in the corner while you aim at it.
-func details() -> String:
-	return "Card Sorter%s\n%d waiting  ·  %d needed  ·  %d surplus" % [" Mk II" if is_mk2() else "",
-		queue.size(), needed_tray.cards.size(), surplus_tray.cards.size()]
+## The prompt while you aim at the machine itself, holding `in_hand` cards:
+## its name, what it's doing (or its rule, when idle), and what `click`
+## (the button's name) does.
+func body_prompt(in_hand: int, click: String) -> String:
+	var lines := PackedStringArray(["Card Sorter%s" % (" Mk II" if is_mk2() else "")])
+	if stop_reason != "":
+		lines[0] += ": Stopped"
+		lines.append(stop_advice())
+	elif not queue.is_empty():
+		lines.append("%d left to sort" % queue.size())
+	else:
+		lines.append("New cards go to To File, duplicates to To Sell")
+	if in_hand > 0:
+		lines.append("%s: Sort %d %s" % [click.capitalize(), in_hand, "Card" if in_hand == 1 else "Cards"])
+	return "\n".join(lines)
+
+
+## The prompt while you aim at one of its pockets: how many cards are in
+## it (To File: of which sets; To Sell: for how much), what they're for,
+## and what `click` does: take up to `hand_room` cards with empty hands, or
+## tip To Sell into the Sorting Tray in hand (`tray_room` cards of room,
+## -1 with no tray in hand).
+func pocket_prompt(tray: SortingTray, click: String, hand_room: int, tray_room := -1) -> String:
+	var count := tray.cards.size()
+	var cards := "%d %s" % [count, "card" if count == 1 else "cards"]
+	var lines := PackedStringArray()
+	if tray == needed_tray:
+		lines.append("To File: %s" % cards)
+		lines.append("New cards for your binders")
+		if count > 0:
+			lines.append(_set_counts(tray.cards))
+	else:
+		var cents := 0
+		for id in tray.cards:
+			cents += Prices.sale_cents(Collection.card(id))
+		lines.append("To Sell: %s%s" % [cards, " · %s" % Progression.money_text(cents) if count > 0 else ""])
+		lines.append("Duplicates")
+	if count == 0:
+		pass
+	elif tray_room >= 0:
+		if tray == surplus_tray and tray_room > 0:
+			lines.append("%s: Tip into Tray" % click.capitalize())
+	elif hand_room > 0:
+		lines.append("%s: Take%s" % [click.capitalize(), " %d" % hand_room if count > hand_room else ""])
+	return "\n".join(lines)
+
+
+## What to do about the stop, in plain words, for the prompt.
+func stop_advice() -> String:
+	if stop_reason == STOP_FILE_FULL:
+		return "To File is full. Take the stack to carry on."
+	if stop_reason == STOP_SELL_FULL:
+		return "To Sell is full. Empty it to carry on."
+	if stop_reason != "":
+		return "The next card is from another set. Take the To File stack to carry on."
+	return ""
+
+
+## How many of `ids` are of each set, by code, in the order they first come
+## up from the top of the stack: "KTK 14 · FRF 9".
+func _set_counts(ids: Array[int]) -> String:
+	var counts := {}
+	for at in range(ids.size() - 1, -1, -1):
+		var code: String = Collection.card(ids[at]).set_code
+		counts[code] = int(counts.get(code, 0)) + 1
+	var parts := PackedStringArray()
+	for code: String in counts:
+		parts.append("%s %d" % [code, counts[code]])
+	return " · ".join(parts)
 
 
 ## Cards go into the hopper, after those already waiting.
@@ -216,12 +296,12 @@ func goes_to_needed(id: int) -> bool:
 func blocker(id: int) -> String:
 	if is_mk2() and not needed_tray.cards.is_empty() \
 			and Collection.card(id).set_code != Collection.card(needed_tray.cards[0]).set_code:
-		return "NEW SET: %s\nEMPTY NEEDED" % Collection.card(id).set_code
+		return STOP_NEXT_SET % Collection.card(id).set_code
 	if goes_to_needed(id):
-		return "NEEDED FULL" if needed_tray.cards.size() >= POCKET else ""
+		return STOP_FILE_FULL if needed_tray.cards.size() >= POCKET else ""
 	if docked_box() != null and docked_box().has_room():
 		return ""
-	return "SURPLUS FULL" if surplus_tray.cards.size() >= POCKET else ""
+	return STOP_SELL_FULL if surplus_tray.cards.size() >= POCKET else ""
 
 
 ## Reads the next card into its pocket (or down the chute). Returns whether
@@ -265,10 +345,10 @@ func sort_next() -> bool:
 	return true
 
 
-## The Needed stack, top card first, as it comes into hand (Mk II: in
-## collector-number order). The pocket is left empty.
-func take_needed() -> Array[int]:
-	return _take(needed_tray)
+## The To File stack, top card first, as it comes into hand (Mk II: in
+## collector-number order), or only its top `count` cards.
+func take_needed(count := -1) -> Array[int]:
+	return _take(needed_tray, count)
 
 
 ## The Surplus stack, the same way, or only its front `count` cards.
@@ -310,7 +390,9 @@ func _show_readout() -> void:
 		return
 	_readout.modulate = READOUT
 	if queue.is_empty():
-		_readout.text = "READY"
+		# Cards waiting to be filed are the news once it's done.
+		var waiting := needed_tray.cards.size() if needed_tray != null else 0
+		_readout.text = "READY" if waiting == 0 else "DONE\n%03d %s" % [waiting, FILE_NAME]
 		_window_card.visible = false
 	else:
 		_readout.text = "SORTING  %03d" % queue.size()
@@ -383,9 +465,10 @@ func _build_front() -> void:
 	_window_card.material_override = face
 	_window_card.visible = false
 	add_child(_window_card)
-	for pocket in [[NEEDED_AT, "NEEDED"], [SURPLUS_AT, "SURPLUS"]]:
+	for pocket in [[NEEDED_AT, FILE_NAME, "FileLabel"], [SURPLUS_AT, SELL_NAME, "SellLabel"]]:
 		var label := _print(pocket[1], Vector3(pocket[0].x, POCKET_LABEL_Y, front + 0.002))
-		label.name = "%sLabel" % pocket[1].capitalize()
+		label.name = pocket[2]
+		label.font_size = roundi(POCKET_LABEL_HEIGHT / label.pixel_size)
 	_mk2_badge = _print("MK II", Vector3(BODY_AT.x - 0.17, 0.215, front + 0.002))
 	_mk2_badge.name = "Mk2Badge"
 	_print("CARD SORTER", Vector3(BODY_AT.x - 0.1, 0.225, front + 0.002)).font_size = 18

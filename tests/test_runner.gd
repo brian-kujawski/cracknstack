@@ -754,6 +754,37 @@ func _test_card_sorter() -> void:
 	_check(sorter.queue.is_empty() and sorter.needed_tray.cards == [a, b] and sorter.surplus_tray.cards == [a2, spare],
 		"needed cards go to Needed (one copy each), the rest to Surplus: %s / %s" % [sorter.needed_tray.cards, sorter.surplus_tray.cards])
 	_check(pile.binder_for(a).contents.card_at(cards[2].collector_number - binder.binder.first) < 0, "nothing is filed for you")
+	_check((sorter.find_child("FileLabel", true, false) as Label3D).text == "TO FILE" and (sorter.find_child("SellLabel", true, false) as Label3D).text == "TO SELL"
+		and (sorter.find_child("FileLabel", true, false) as Label3D).font_size * (sorter.find_child("FileLabel", true, false) as Label3D).pixel_size >= 0.02,
+		"the pockets are named for what you do next, in letters to read from the table's edge")
+	_check(sorter.find_child("Readout", true, false).text == "DONE\n002 TO FILE", "done, its readout says how many wait to be filed")
+	# The prompts: what each part is, and what a click does.
+	_check(sorter.body_prompt(0, "click") == "Card Sorter\nNew cards go to To File, duplicates to To Sell", "aimed at with empty hands, it states its rule")
+	_check(sorter.body_prompt(3, "click").ends_with("\nClick: Sort 3 Cards") and sorter.body_prompt(1, "click").ends_with("\nClick: Sort 1 Card"),
+		"with cards in hand, a click sorts them")
+	_check(sorter.pocket_prompt(sorter.needed_tray, "click", 40) == "To File: 2 cards\nNew cards for your binders\n%s 2\nClick: Take" % code,
+		"To File says what it's for and whose cards it holds: " + sorter.pocket_prompt(sorter.needed_tray, "click", 40).replace("\n", " / "))
+	var sell_cents := Prices.sale_cents(cards[2]) + Prices.sale_cents(cards[1])
+	_check(sorter.pocket_prompt(sorter.surplus_tray, "click", 40) == "To Sell: 2 cards · %s\nDuplicates\nClick: Take" % Progression.money_text(sell_cents),
+		"To Sell says what its duplicates sell for")
+	_check(sorter.pocket_prompt(sorter.surplus_tray, "click", 0, 250).ends_with("\nClick: Tip into Tray")
+		and not sorter.pocket_prompt(sorter.needed_tray, "click", 0, 250).contains("Click"), "with the tray in hand, only To Sell tips into it")
+	_check(sorter.pocket_prompt(sorter.needed_tray, "click", 1).ends_with("\nClick: Take 1") and not sorter.pocket_prompt(sorter.needed_tray, "click", 0).contains("Click"),
+		"a click takes a hand of cards, and nothing with full hands")
+	var sorter_hint := [""]
+	var show_hint := func(text: String) -> void: sorter_hint[0] = text
+	hands.hint_changed.connect(show_hint)
+	hands._aim = Hands.Aim.SORTER
+	hands._update_hint()
+	_check(sorter_hint[0] == sorter.body_prompt(0, Controls.label(Controls.USE_HAND)), "aiming at the sorter shows its prompt: " + sorter_hint[0].replace("\n", " / "))
+	hands._aim = Hands.Aim.SORTER_POCKET
+	hands._aim_box = sorter.needed_tray
+	hands._update_hint()
+	_check(sorter_hint[0].begins_with("To File: 2 cards") and sorter_hint[0].ends_with(": Take"), "and aiming at a pocket shows the pocket's")
+	hands._aim = Hands.Aim.NONE
+	hands._aim_box = null
+	hands._update_hint()
+	hands.hint_changed.disconnect(show_hint)
 
 	# Taking the Needed stack into hand.
 	_check(hands.use_sorter_pocket(sorter.needed_tray) == 2 and hands.held_card_id == b and hands.behind == [a]
@@ -769,11 +800,25 @@ func _test_card_sorter() -> void:
 	sorter.feed([Collection.add(cards[1].id)])
 	for i in CardSorter.POCKET:
 		sorter.sort_next()
-	_check(sorter.surplus_tray.cards.size() == CardSorter.POCKET and sorter.queue.size() == 1 and sorter.stop_reason == "SURPLUS FULL",
-		"it stops when Surplus is full")
+	_check(sorter.surplus_tray.cards.size() == CardSorter.POCKET and sorter.queue.size() == 1 and sorter.stop_reason == CardSorter.STOP_SELL_FULL,
+		"it stops when To Sell is full")
 	sorter._process(0.01)
 	var readout: Label3D = sorter.find_child("Readout", true, false)
-	_check(readout.text == "SURPLUS FULL" and readout.modulate.r > readout.modulate.g, "its readout blinks amber")
+	_check(readout.text == "TO SELL FULL\nEMPTY IT" and readout.modulate.r > readout.modulate.g, "its readout blinks amber, and says what to do")
+	_check(sorter.body_prompt(0, "click") == "Card Sorter: Stopped\nTo Sell is full. Empty it to carry on.", "and its prompt says so in plain words")
+	# With empty hands a click takes one hand of cards; the rest wait.
+	if hands._glide != null:
+		hands._glide.custom_step(10.0)
+	_check(hands.use_sorter_pocket(sorter.surplus_tray) == hands.hand_size() and hands.hand_count() == hands.hand_size()
+		and sorter.surplus_tray.cards.size() == CardSorter.POCKET - hands.hand_size(), "a click takes one hand of cards off a pocket, the rest wait")
+	var back_in: Array[int] = [hands.held_card_id]
+	back_in.append_array(hands.behind)
+	back_in.reverse()
+	if hands._glide != null:
+		hands._glide.custom_step(10.0)
+	hands.restore_hand([])
+	sorter.surplus_tray.add_cards(back_in)
+	sorter.stop_reason = CardSorter.STOP_SELL_FULL
 
 	# The Sorting Tray in hand takes the Surplus stack.
 	var hand_tray: SortingTray = main.deliver_tray()
@@ -862,14 +907,15 @@ func _test_card_sorter() -> void:
 	sorter.feed([high, low, mid, foreign, after])
 	for i in 4:
 		sorter.sort_next()
-	_check(sorter.needed_tray.cards.size() == 3 and sorter.queue == [foreign, after] and sorter.stop_reason.begins_with("NEW SET: %s" % other_code),
+	_check(sorter.needed_tray.cards.size() == 3 and sorter.queue == [foreign, after] and sorter.stop_reason == CardSorter.STOP_NEXT_SET % other_code
+		and sorter.stop_advice().contains("another set"),
 		"a card of another set stops it: " + sorter.stop_reason.replace("\n", " / "))
 	var taken := sorter.take_needed()
 	_check(taken == [low, mid, high], "Needed comes out in collector-number order")
 	sorter._process(0.01)
 	_check(sorter.stop_reason == "", "and once it's taken out the sorter goes on")
 	sorter.sort_next()
-	_check(sorter.needed_tray.cards == [foreign] and sorter.blocker(after).begins_with("NEW SET"), "with the next set")
+	_check(sorter.needed_tray.cards == [foreign] and sorter.blocker(after) == CardSorter.STOP_NEXT_SET % code, "with the next set")
 
 	# Saved and loaded: the hopper and both pockets keep their cards.
 	sorter.surplus_tray.set_cards([Collection.add(cards[1].id)])
