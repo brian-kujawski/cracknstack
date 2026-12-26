@@ -1487,13 +1487,6 @@ func _update_hint() -> void:
 			text = _radio_hint()
 		Aim.DOOR:
 			text = "%s: End Day" % _key(Controls.INTERACT)
-		Aim.SORTER:
-			if sorter != null:
-				text = sorter.body_prompt(hand_count() if held_card_id >= 0 else 0, _key(Controls.USE_HAND))
-		Aim.SORTER_POCKET:
-			if sorter != null and _aim_box is SortingTray:
-				text = sorter.pocket_prompt(_aim_box, _key(Controls.USE_HAND), hand_size() if _hands_empty() else 0,
-					(held_box as SortingTray).room() if held_box is SortingTray else -1)
 	if _laptop_at_hand() != null:
 		text = "%s: Use Laptop" % _key(Controls.INTERACT)
 	if lifted() != null:

@@ -17,8 +17,8 @@ extends StaticBody3D
 ## cards off its stack; with the Sorting Tray in hand, click To Sell to tip
 ## its stack onto the tray. Nothing is ever filed for you.
 ##
-## Aiming at it, the prompt plate says what each part is and what a click
-## does (body_prompt, pocket_prompt).
+## It explains itself on its own casing and readout: no prompt is shown
+## for it (the user's call).
 ##
 ## It stops, its readout blinking amber, when the next card has nowhere to
 ## go: STOP_FILE_FULL or STOP_SELL_FULL (POCKET cards each). With the Sell
@@ -170,77 +170,6 @@ func is_mk2() -> bool:
 
 func cards_per_second() -> float:
 	return CARDS_PER_SECOND * (MK2_SPEEDUP if is_mk2() else 1.0)
-
-
-## The prompt while you aim at the machine itself, holding `in_hand` cards:
-## its name, what it's doing (or its rule, when idle), and what `click`
-## (the button's name) does.
-func body_prompt(in_hand: int, click: String) -> String:
-	var lines := PackedStringArray(["Card Sorter%s" % (" Mk II" if is_mk2() else "")])
-	if stop_reason != "":
-		lines[0] += ": Stopped"
-		lines.append(stop_advice())
-	elif not queue.is_empty():
-		lines.append("%d left to sort" % queue.size())
-	else:
-		lines.append("New cards go to To File, duplicates to To Sell")
-	if in_hand > 0:
-		lines.append("%s: Sort %d %s" % [click.capitalize(), in_hand, "Card" if in_hand == 1 else "Cards"])
-	return "\n".join(lines)
-
-
-## The prompt while you aim at one of its pockets: how many cards are in
-## it (To File: of which sets; To Sell: for how much), what they're for,
-## and what `click` does: take up to `hand_room` cards with empty hands, or
-## tip To Sell into the Sorting Tray in hand (`tray_room` cards of room,
-## -1 with no tray in hand).
-func pocket_prompt(tray: SortingTray, click: String, hand_room: int, tray_room := -1) -> String:
-	var count := tray.cards.size()
-	var cards := "%d %s" % [count, "card" if count == 1 else "cards"]
-	var lines := PackedStringArray()
-	if tray == needed_tray:
-		lines.append("To File: %s" % cards)
-		lines.append("New cards for your binders")
-		if count > 0:
-			lines.append(_set_counts(tray.cards))
-	else:
-		var cents := 0
-		for id in tray.cards:
-			cents += Prices.sale_cents(Collection.card(id))
-		lines.append("To Sell: %s%s" % [cards, " · %s" % Progression.money_text(cents) if count > 0 else ""])
-		lines.append("Duplicates")
-	if count == 0:
-		pass
-	elif tray_room >= 0:
-		if tray == surplus_tray and tray_room > 0:
-			lines.append("%s: Tip into Tray" % click.capitalize())
-	elif hand_room > 0:
-		lines.append("%s: Take%s" % [click.capitalize(), " %d" % hand_room if count > hand_room else ""])
-	return "\n".join(lines)
-
-
-## What to do about the stop, in plain words, for the prompt.
-func stop_advice() -> String:
-	if stop_reason == STOP_FILE_FULL:
-		return "To File is full. Take the stack to carry on."
-	if stop_reason == STOP_SELL_FULL:
-		return "To Sell is full. Empty it to carry on."
-	if stop_reason != "":
-		return "The next card is from another set. Take the To File stack to carry on."
-	return ""
-
-
-## How many of `ids` are of each set, by code, in the order they first come
-## up from the top of the stack: "KTK 14 · FRF 9".
-func _set_counts(ids: Array[int]) -> String:
-	var counts := {}
-	for at in range(ids.size() - 1, -1, -1):
-		var code: String = Collection.card(ids[at]).set_code
-		counts[code] = int(counts.get(code, 0)) + 1
-	var parts := PackedStringArray()
-	for code: String in counts:
-		parts.append("%s %d" % [code, counts[code]])
-	return " · ".join(parts)
 
 
 ## Cards go into the hopper, after those already waiting.
