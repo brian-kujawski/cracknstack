@@ -125,6 +125,7 @@ static func snapshot(pile: PileWorld, hands: Hands, player: Node, day: DayCycle,
 	return {
 		"sorter": [PackedInt32Array(sorter.queue), PackedInt32Array(sorter.needed_tray.cards),
 			PackedInt32Array(sorter.surplus_tray.cards)] if sorter != null else [],
+		"sorter_packs": PackedStringArray(sorter.packs) if sorter != null else PackedStringArray(),
 		"copies": [Collection.card_ids().duplicate(), Collection.all_flags().duplicate()],
 		"products": products,
 		"laptop": snapshot_laptop(pile, hands, player),
@@ -202,6 +203,7 @@ static func finish(taken: Dictionary) -> Dictionary:
 		"copies": copy_table(card_ids, taken.copies[1]),
 		"products": taken.get("products", []),
 		"sorter": taken.get("sorter", []),
+		"sorter_packs": taken.get("sorter_packs", PackedStringArray()),
 		"laptop": taken.get("laptop"),
 		"orders": taken.get("orders", []),
 		"day": taken.get("day", 1),
@@ -307,6 +309,9 @@ static func restore(saved: Dictionary, pile: PileWorld, hands: Hands, player: No
 					placed[id] = 1
 					list.append(id)
 			lists.append(list)
+		for code: String in saved.get("sorter_packs", PackedStringArray()):
+			if CardDatabase.get_set(code) != null:
+				sorter.packs.append(code)
 		sorter.feed(lists[0])
 		sorter.needed_tray.set_cards(lists[1])
 		sorter.surplus_tray.set_cards(lists[2])
