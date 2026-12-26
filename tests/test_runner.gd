@@ -992,6 +992,9 @@ func _test_card_sorter() -> void:
 	main = load(SceneFlow.SHOP_SCENE).instantiate()
 	Saves._pending = saved
 	add_child(main)
+	# Held still, so a slow frame can't sort the waiting card before the checks.
+	if main.sorter != null:
+		(main.sorter as CardSorter).set_process(false)
 	await get_tree().physics_frame
 	pile = main.get_node("Pile")
 	sorter = main.sorter
