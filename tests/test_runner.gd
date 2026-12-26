@@ -695,11 +695,14 @@ func _test_card_sorter() -> void:
 	Progression.reset()
 	Collection.reset()
 	_check(Tools.level_of("sorter") == 3 and Tools.price_cents("sorter") == 15000, "the sorter opens at Level 3 for $150")
-	_reach_level(6)
+	_check(Tools.level_of("pack_feeder") < Tools.level_of("sorter_mk2"), "the Pack Feeder opens before the Mk II")
+	_reach_level(7)
 	Progression.earn_money(1000000)
-	_check(not Tools.can_order("surplus_chute") and not Tools.can_order("sorter_mk2"), "its upgrades need the sorter first")
+	_check(not Tools.can_order("surplus_chute") and not Tools.can_order("pack_feeder") and not Tools.can_order("sorter_mk2"), "its upgrades need the sorter first")
 	Progression.mark_tool_ordered("sorter")
-	_check(Tools.can_order("surplus_chute") and Tools.can_order("sorter_mk2"), "once it's on order they can be ordered too")
+	_check(Tools.can_order("surplus_chute") and Tools.can_order("pack_feeder") and Tools.can_order("sorter_mk2"), "once it's on order they can be ordered too")
+	for tool: Array in Tools.LIST:
+		_check(Tools.icon(tool[0], true) != null and Tools.icon(tool[0], false) != null, "%s has its two icons" % tool[1])
 	Progression.reset()
 	Collection.reset()
 
@@ -754,9 +757,14 @@ func _test_card_sorter() -> void:
 	_check(sorter.queue.is_empty() and sorter.needed_tray.cards == [a, b] and sorter.surplus_tray.cards == [a2, spare],
 		"needed cards go to Needed (one copy each), the rest to Surplus: %s / %s" % [sorter.needed_tray.cards, sorter.surplus_tray.cards])
 	_check(pile.binder_for(a).contents.card_at(cards[2].collector_number - binder.binder.first) < 0, "nothing is filed for you")
-	_check((sorter.find_child("FileLabel", true, false) as Label3D).text == "TO FILE" and (sorter.find_child("SellLabel", true, false) as Label3D).text == "TO SELL"
+	_check((sorter.find_child("FileLabel", true, false) as Label3D).text == "TO FILE  002" and (sorter.find_child("SellLabel", true, false) as Label3D).text == "TO SELL  002"
 		and (sorter.find_child("FileLabel", true, false) as Label3D).font_size * (sorter.find_child("FileLabel", true, false) as Label3D).pixel_size >= 0.02,
-		"the pockets are named for what you do next, in letters to read from the table's edge")
+		"the pockets' lit strips say what you do next and count their cards, in letters to read from the table's edge")
+	_check(sorter.find_child("WindowCard", true, false) != null and sorter.find_child("Lamp", true, false) != null
+		and sorter.find_child("FeedTray", true, false) != null and (sorter.find_child("RuleFile", true, false) as Label3D).text.contains("FIRST COPY"),
+		"it has its feed tray, reading window and lamp, and its rule printed on the front")
+	_check(sorter.needed_tray.get_parent() == sorter and sorter.needed_tray.position.z < CardSorter.BODY_AT.y + CardSorter.BODY.z / 2 + CardSorter.LEDGE,
+		"its pockets stand on its own ledge")
 	_check(sorter.find_child("Readout", true, false).text == "DONE\n002 TO FILE", "done, its readout says how many wait to be filed")
 	# No prompt at the machine: its casing and readout do the talking.
 	var sorter_hint := ["-"]
@@ -871,7 +879,65 @@ func _test_card_sorter() -> void:
 	hands._glide.custom_step(10.0)
 	_check(sorter.docked_box() == fresh, "snaps into place at it")
 
-	# Mk II: twice as fast, one set at a time, in number order.
+	# The Pack Feeder: sealed packs and booster boxes go in, and it opens them.
+	_check(sorter.pack_room() == 0 and not sorter.feed_packs(code) and not sorter.find_child("Slitter", true, false).visible, "without the Pack Feeder it takes no packs")
+	main.place_order("tool", "pack_feeder")
+	main.start_new_day()
+	_check(sorter.has_feeder() and sorter.find_child("Slitter", true, false).visible and sorter.pack_room() == PackContents.BOX_PACKS,
+		"the Pack Feeder's slitter bar arrives, with room for a booster box of packs")
+	sorter.needed_tray.set_cards([])
+	sorter.surplus_tray.set_cards([])
+	var fed_pack: BoosterPack = main.deliver("pack", code)
+	hands._take_pack_node(fed_pack)
+	hands._glide.custom_step(10.0)
+	hands._aim = Hands.Aim.SORTER
+	var copies_before := Collection.card_ids().size()
+	_check(hands.feed_sorter_product() == 1 and hands.held_pack == null and sorter.packs == [code] and sorter.queue.is_empty(),
+		"clicking the sorter with a sealed pack in hand feeds it the pack")
+	hands._glide.custom_step(10.0)
+	_check(sorter.find_child("Readout", true, false).text == "SORTING  000\n01 PACK", "its readout counts the packs waiting")
+	_check(sorter.sort_next() and sorter.packs.is_empty() and Collection.card_ids().size() == copies_before + PackContents.pack_size(code)
+		and sorter.queue.size() == PackContents.pack_size(code) - 1
+		and sorter.needed_tray.cards.size() + sorter.surplus_tray.cards.size() + sorter.docked_box().cards >= 1,
+		"it opens the pack itself and sorts its cards")
+	sorter.queue.clear()
+	sorter._from_packs.clear()
+	var fed_box := ProductBox.new()
+	fed_box.setup(ProductBox.Kind.BOOSTER, code)
+	pile.add_child(fed_box)
+	hands.take_box(fed_box)
+	hands._glide.custom_step(10.0)
+	hands._aim = Hands.Aim.SORTER
+	_check(hands.feed_sorter_product() == PackContents.BOX_PACKS and hands.held_box == null and sorter.packs.size() == PackContents.BOX_PACKS
+		and sorter.pack_room() == 0, "a whole booster box goes in as its packs")
+	hands._glide.custom_step(10.0)
+	_check(not sorter.feed_packs(code), "and a full feed tray takes no more")
+	sorter.packs.clear()
+	# A big pull from one of its packs holds in the window.
+	var best: CardData = cards[0]
+	for card: CardData in cards:
+		if card.value > best.value:
+			best = card
+	if Hud.value_tier(Prices.sale_cents(best)) > 0:
+		var hits := [0]
+		var on_hit := func(_id: int) -> void: hits[0] += 1
+		sorter.hit_read.connect(on_hit)
+		var pull := Collection.add(best.id)
+		sorter.feed([pull, Collection.add(cards[1].id)])
+		sorter._from_packs[pull] = true
+		sorter._process(1.0 / sorter.cards_per_second())
+		_check(hits[0] == 1 and sorter.queue.size() == 1, "a big pull from a pack is announced")
+		sorter._process(CardSorter.HIT_HOLD * 0.5)
+		_check(sorter.queue.size() == 1, "and holds in the window a moment")
+		sorter._process(CardSorter.HIT_HOLD)
+		sorter._process(1.0 / sorter.cards_per_second())
+		_check(sorter.queue.is_empty(), "before it carries on")
+		sorter.hit_read.disconnect(on_hit)
+	sorter.needed_tray.set_cards([])
+	sorter.surplus_tray.set_cards([])
+	hands._aim = Hands.Aim.NONE
+
+	# Mk II: twice as fast, and To File is one stack in shelf order.
 	main.place_order("tool", "sorter_mk2")
 	main.start_new_day()
 	_check(sorter.is_mk2() and is_equal_approx(sorter.cards_per_second(), CardSorter.CARDS_PER_SECOND * 2.0)
@@ -888,16 +954,35 @@ func _test_card_sorter() -> void:
 	var foreign := Collection.add(CardDatabase.cards_in_set(other_code)[0].id)
 	var after := Collection.add(cards[6].id)
 	sorter.feed([high, low, mid, foreign, after])
-	for i in 4:
+	for i in 5:
 		sorter.sort_next()
-	_check(sorter.needed_tray.cards.size() == 3 and sorter.queue == [foreign, after] and sorter.stop_reason == CardSorter.STOP_NEXT_SET % other_code,
-		"a card of another set stops it: " + sorter.stop_reason.replace("\n", " / "))
+	_check(sorter.queue.is_empty() and sorter.stop_reason == "" and sorter.needed_tray.cards.size() == 5, "a card of another set doesn't stop it")
+	_check(sorter.waiting_sets().has(code) and sorter.waiting_sets().has(other_code) and sorter.waiting_sets().size() == 2, "it knows whose cards wait in To File")
+	main.mark_waiting_binders()
+	var marked := 0
+	for unit: ShelfUnit in main._shelves():
+		for waiting_code: String in [code, other_code]:
+			if unit.space_for(waiting_code) >= 0 and unit.is_marked_waiting(unit.space_for(waiting_code)):
+				marked += 1
+	_check(marked == 2, "the shelf lights a lamp over each of those binders' nameplates")
+	var shelf_order := CardDatabase.sets_in_shelf_order()
+	var code_first := shelf_order.find(CardDatabase.get_set(code)) < shelf_order.find(CardDatabase.get_set(other_code))
 	var taken := sorter.take_needed()
-	_check(taken == [low, mid, high], "Needed comes out in collector-number order")
-	sorter._process(0.01)
-	_check(sorter.stop_reason == "", "and once it's taken out the sorter goes on")
-	sorter.sort_next()
-	_check(sorter.needed_tray.cards == [foreign] and sorter.blocker(after) == CardSorter.STOP_NEXT_SET % code, "with the next set")
+	var in_order: Array[int] = [low, mid, high, after]
+	if code_first:
+		in_order.append(foreign)
+	else:
+		in_order.push_front(foreign)
+	_check(taken == in_order, "To File comes out in shelf order: by set, then by number")
+	main.mark_waiting_binders()
+	marked = 0
+	for unit: ShelfUnit in main._shelves():
+		if unit.space_for(code) >= 0 and unit.is_marked_waiting(unit.space_for(code)):
+			marked += 1
+	_check(marked == 0, "and the lamps go out once the stack is taken")
+	sorter.needed_tray.set_cards([foreign])
+	sorter.feed([after])
+	sorter.packs.assign([code, other_code])
 
 	# Saved and loaded: the hopper and both pockets keep their cards.
 	sorter.surplus_tray.set_cards([Collection.add(cards[1].id)])
@@ -911,7 +996,7 @@ func _test_card_sorter() -> void:
 	pile = main.get_node("Pile")
 	sorter = main.sorter
 	_check(sorter != null and sorter.queue.size() == 1 and sorter.needed_tray.cards.size() == 1 and sorter.surplus_tray.cards.size() == 1
-		and sorter.is_mk2() and sorter.has_chute() and not pile.is_lying(sorter.queue[0])
+		and sorter.is_mk2() and sorter.has_chute() and sorter.has_feeder() and sorter.packs == [code, other_code] and not pile.is_lying(sorter.queue[0])
 		and (main.get_node("Player/Hands") as Hands).sorter == sorter, "a load brings the sorter back with its cards")
 	main.free()
 	Progression.reset()

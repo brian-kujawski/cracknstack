@@ -324,7 +324,7 @@ func _deliver_order(order: Array) -> void:
 			deliver_tray()
 		elif code == "sorter":
 			install_sorter()
-		elif sorter != null and code in ["surplus_chute", "sorter_mk2"]:
+		elif sorter != null and code in ["surplus_chute", "pack_feeder", "sorter_mk2"]:
 			sorter.refresh()
 			if code == "surplus_chute":
 				deliver_chute_box()
@@ -371,7 +371,27 @@ func deliver_chute_box() -> ShippingBox:
 func _wire_sorter() -> void:
 	_hands.sorter = sorter
 	sorter.needs = _hands.collection_needs
+	sorter.pack_rng = _hands._pack_rng
 	sorter.card_sold.connect(_on_card_sold)
+	sorter.hit_read.connect(_on_sorter_hit)
+
+
+## A big pull from a pack the sorter opened: its value tag shows, and it
+## chimes, as when you reveal one yourself.
+func _on_sorter_hit(id: int) -> void:
+	var card := Collection.card(id)
+	if hud != null:
+		hud.show_value_tag(card, Collection.copies_of(Collection.card_id(id)).size() == 1)
+	FeedbackSounds.play(_pile, sorter.global_position,
+		FeedbackSounds.Kind.MYTHIC_REVEALED if card.rarity == CardData.Rarity.MYTHIC else FeedbackSounds.Kind.RARE_REVEALED)
+
+
+## The shelf marks the binders whose cards wait in the sorter's To File
+## pocket (the Mk II's doing).
+func mark_waiting_binders() -> void:
+	var codes := sorter.waiting_sets() if sorter != null else {}
+	for unit: ShelfUnit in _shelves():
+		unit.mark_waiting(codes)
 
 
 func _on_card_sold(_id: int, cents: int) -> void:
@@ -730,6 +750,7 @@ func _process(delta: float) -> void:
 	if _stats_timer >= 0.5:
 		_stats_timer = 0.0
 		deliver_express()
+		mark_waiting_binders()
 		_update_stats()
 		_announce_complete_binders()
 		_hang_wall_art(true)

@@ -618,6 +618,8 @@ func _use_hand() -> void:
 	if _aim == Aim.SORTER:
 		if held_card_id >= 0:
 			feed_sorter()
+		elif held_pack != null or held_box != null:
+			feed_sorter_product()
 		return
 	if held_box != null:
 		if held_box is SortingTray and _aim == Aim.BOX and _aim_box is ShippingBox:
@@ -2035,6 +2037,36 @@ func feed_sorter() -> int:
 	_glide = Glide.start(card, from, func() -> Transform3D: return to, glide_seconds(sell_seconds), put_down_lift)
 	_glide.tween_callback(card.queue_free)
 	return ids.size()
+
+
+## The sealed pack or booster box in hand goes into the sorter's feed tray,
+## for the machine to open (its Pack Feeder), if it has room for it. Returns
+## how many packs went in.
+func feed_sorter_product() -> int:
+	if sorter == null or _gliding() or _ripping:
+		return 0
+	var thing: Node3D = null
+	var code := ""
+	var count := 0
+	if held_pack != null and held_pack.tear <= 0.0:
+		thing = held_pack
+		code = held_pack.set_code
+		count = 1
+	elif held_box != null and is_product(held_box) and held_box.kind == ProductBox.Kind.BOOSTER:
+		thing = held_box
+		code = held_box.set_code
+		count = PackContents.BOX_PACKS
+	if thing == null or not sorter.feed_packs(code, count):
+		return 0
+	var from := thing.global_transform
+	held_pack = null
+	held_box = null
+	_hold(-1)
+	var to := Transform3D(from.basis, sorter.hopper_pose().origin)
+	_glide = Glide.start(thing, from, func() -> Transform3D: return to, glide_seconds(sell_seconds), put_down_lift)
+	_glide.tween_callback(thing.queue_free)
+	held_pack_changed.emit("")
+	return count
 
 
 ## Clicking one of the sorter's pockets (`tray`): with empty hands, a hand

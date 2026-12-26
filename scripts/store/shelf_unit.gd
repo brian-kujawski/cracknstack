@@ -78,6 +78,10 @@ var shelved: Array = []
 ## The top's body: cards and binders put down on it rest there.
 var top: StaticBody3D
 var nameplates: Nameplates
+## Per space: the small lamp over its nameplate, lit while cards for its
+## binder wait at the card sorter (mark_waiting). Made when first lit.
+var _waiting_lamps := {}
+var _plate_centers: Array[Vector3] = []
 
 var _layout: ShelfLayout
 var _bays := 1
@@ -152,6 +156,7 @@ func build(binders: Array[BinderRange], material: Material, inner_width: float, 
 		plate_widths.append(_layout.widths[i] - PLATE_CLEARANCE)
 	nameplates.build(codes, centers, plate_widths)
 	add_child(nameplates)
+	_plate_centers = centers
 	if brass != null:
 		_build_label_holders(centers, plate_widths, brass)
 
@@ -275,6 +280,38 @@ static func shelve_all(binders: Array[Binder], shelves: Array) -> Array[Binder]:
 		if not placed:
 			left.append(binder)
 	return left
+
+
+## Lights a small gold lamp over the nameplate of each set in `codes` (set
+## codes as keys), and puts out the rest: cards for those binders are
+## waiting in the card sorter's To File pocket.
+func mark_waiting(codes: Dictionary) -> void:
+	for space in spaces.size():
+		var lit: bool = codes.has(spaces[space].set_code)
+		if not lit and not _waiting_lamps.has(space):
+			continue
+		if not _waiting_lamps.has(space):
+			var lamp := MeshInstance3D.new()
+			lamp.name = "Waiting_%s" % spaces[space].set_code
+			var bulb := SphereMesh.new()
+			bulb.radius = 0.005
+			bulb.height = 0.01
+			lamp.mesh = bulb
+			var glow := StandardMaterial3D.new()
+			glow.albedo_color = Color(0.96, 0.78, 0.33)
+			glow.emission_enabled = true
+			glow.emission = glow.albedo_color
+			glow.emission_energy_multiplier = 3.0
+			lamp.material_override = glow
+			lamp.position = _plate_centers[space] + Vector3(0, Nameplates.PLATE_SIZE.y / 2 + 0.009, 0.004)
+			add_child(lamp)
+			_waiting_lamps[space] = lamp
+		(_waiting_lamps[space] as MeshInstance3D).visible = lit
+
+
+## Whether the lamp over space `space`'s nameplate is lit (mark_waiting).
+func is_marked_waiting(space: int) -> bool:
+	return _waiting_lamps.has(space) and (_waiting_lamps[space] as MeshInstance3D).visible
 
 
 ## Shows the plate of every unlocked set's space and hides the rest, and

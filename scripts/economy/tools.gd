@@ -6,8 +6,7 @@ extends RefCounted
 ## (Main), and from then the tool is yours for the rest of the game
 ## (Progression.has_tool). Code a tool changes asks has_tool() for it.
 ##
-## The card sorter (CardSorter) and its upgrades are tools too; the
-## hoppers come in a later step.
+## The card sorter (CardSorter) and its upgrades are tools too.
 
 ## Every tool: [id, name, level, price in cents, what it does].
 const LIST := [
@@ -18,7 +17,8 @@ const LIST := [
 	["surplus_chute", "Sell Chute", 4, 30000, "The sorter's duplicates slide straight into a shipping box set at its side, sold as they drop."],
 	["boxes_300", "Bulk Shipping Boxes", 4, 40000, "New shipping boxes hold 300 cards."],
 	["listings", "Online Listings", 5, 80000, "Sales pay 1.1x."],
-	["sorter_mk2", "Sorter Mk II", 6, 120000, "Sorts twice as fast, and keeps To File to one set at a time, in number order."],
+	["pack_feeder", "Pack Feeder", 6, 120000, "The sorter opens sealed packs itself. Feed it a pack, or a whole booster box, and it does the rest. A big pull still stops in its window."],
+	["sorter_mk2", "Sorter Mk II", 7, 200000, "Sorts twice as fast, and stacks To File in shelf order: by set, then by number. The shelf marks the binders with cards waiting."],
 	["bulk_account", "Bulk Account", 9, 300000, "Booster boxes cost 10% less."],
 	["storefront", "Storefront", 12, 1500000, "Sales pay 1.2x (in place of Online Listings)."],
 ]
@@ -28,7 +28,7 @@ const LIST := [
 const ICON_PATH := "res://assets/tools/%s%s.png"
 
 ## Tools that need another one first: [tool, the one it needs].
-const NEEDS := {"surplus_chute": "sorter", "sorter_mk2": "sorter"}
+const NEEDS := {"surplus_chute": "sorter", "pack_feeder": "sorter", "sorter_mk2": "sorter"}
 
 ## A tool more than this many levels away shows as "???" in the shop.
 const HIDDEN_BEYOND := 1
